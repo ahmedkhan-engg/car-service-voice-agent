@@ -1,0 +1,16 @@
+{
+  "name": "autopro-voice-agent",
+  "version": "1.0.0",
+  "description": "AI voice agent for customer support at a car service center (IIT Patna AI/ML capstone)",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node tests/run-scenarios.js"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "license": "MIT"
+}

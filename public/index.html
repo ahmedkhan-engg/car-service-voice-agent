@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AutoPro Service Center · AI Voice Agent</title>
+  <link rel="stylesheet" href="/style.css" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🚗</text></svg>" />
+</head>
+<body>
+  <main class="shell">
+    <header class="top">
+      <div>
+        <h1 id="bizName">AutoPro Service Center</h1>
+        <p class="sub">AI voice assistant for car service questions and appointment requests</p>
+      </div>
+      <span class="pill" id="providerPill" title="Which AI is answering">AI: …</span>
+    </header>
+
+    <section class="call">
+      <div class="orb" id="orb" aria-hidden="true"><div class="ring"></div><div class="core">🎙️</div></div>
+      <p class="state" id="state">Press “Start call” and allow microphone access.</p>
+      <p class="live" id="live"></p>
+      <div class="controls">
+        <button id="callBtn" class="primary">Start call</button>
+        <button id="micBtn" class="ghost" disabled title="Talk now">Talk</button>
+        <button id="muteBtn" class="ghost" title="Turn the agent's voice on or off">Voice: on</button>
+      </div>
+      <p class="warn" id="speechWarn" hidden>Voice input isn't supported in this browser. Use Chrome or Edge for voice, or type below.</p>
+    </section>
+
+    <section class="transcript" id="transcript" aria-live="polite"></section>
+
+    <form class="typebar" id="typeForm" autocomplete="off">
+      <input id="typeInput" type="text" maxlength="500" placeholder="Or type your message here…" />
+      <button type="submit" class="primary">Send</button>
+    </form>
+
+    <footer class="foot">
+      Demo for an academic capstone project. AutoPro Service Center is a fictional business.
+      Appointment requests are saved for a team member to confirm by phone.
+    </footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
