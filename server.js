@@ -10,6 +10,8 @@ const { handleTurn } = require('./src/agent');
 const { pickProvider } = require('./src/llm');
 const { storageMode } = require('./src/storage');
 const { KB } = require('./src/knowledgeBase');
+const { runScenarios, toMarkdown } = require('./src/testRunner');
+const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
@@ -73,6 +75,48 @@ function cleanMessages(list) {
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MESSAGE_CHARS) }));
 }
 
+// ---- Test page: runs the 20 test conversations on the live server ----
+// Only works when TEST_RUN_TOKEN is set (Railway Variables). Open /admin/tests?token=YOUR_TOKEN
+let testRun = { state: 'idle', done: 0, total: 0, startedAt: null, finishedAt: null, result: null, error: null };
+
+function tokenOk(given) {
+  const want = process.env.TEST_RUN_TOKEN || '';
+  if (!want || typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(want);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function startTestRun() {
+  testRun = { state: 'running', done: 0, total: 20, startedAt: new Date(), finishedAt: null, result: null, error: null };
+  runScenarios({ timeZone: TIMEZONE, onProgress: (r, done, total) => { testRun.done = done; testRun.total = total; } })
+    .then((result) => { testRun.state = 'finished'; testRun.result = result; testRun.finishedAt = new Date(); })
+    .catch((err) => { testRun.state = 'error'; testRun.error = err.message; testRun.finishedAt = new Date(); });
+}
+
+function testPage(token) {
+  const q = `token=${encodeURIComponent(token)}`;
+  const r = testRun.result;
+  const rows = r ? r.results.map((x) => `<tr><td>${x.id}</td><td>${esc(x.category)}</td><td>${esc(x.title)}</td><td>${esc(x.expected)}</td><td>${esc(x.lastReply)}</td><td class="${x.ok ? 'ok' : 'bad'}">${x.ok ? 'Pass' : 'Fail: ' + esc(x.problems.join('; '))}</td></tr>`).join('') : '';
+  const status = {
+    idle: `No test run yet. AI in use: <b>${esc(pickProvider())}</b>. <a href="/admin/tests?${q}&start=1">Start the 20 test conversations</a> (takes about 4 minutes with Gemini).`,
+    running: `Running… ${testRun.done} of ${testRun.total} conversations done. This page refreshes by itself.`,
+    finished: r ? `Finished with <b>${esc(r.provider)}</b>: <b>${r.passed} of ${r.total} passed</b>. <a href="/admin/tests.md?${q}">Download results (Markdown)</a> · <a href="/admin/tests?${q}&start=1">Run again</a>` : '',
+    error: `The run stopped with an error: ${esc(testRun.error)}. <a href="/admin/tests?${q}&start=1">Try again</a>`,
+  }[testRun.state];
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>AutoPro test run</title>
+${testRun.state === 'running' ? '<meta http-equiv="refresh" content="10">' : ''}
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{background:#0b0f17;color:#e8edf7;font:14px/1.5 system-ui,sans-serif;margin:24px}a{color:#60a5fa}table{border-collapse:collapse;width:100%;margin-top:16px}td,th{border:1px solid #243049;padding:6px 8px;vertical-align:top;text-align:left}th{background:#182033}.ok{color:#22c55e}.bad{color:#ef4444}</style>
+</head><body><h1>AutoPro voice agent · 20 test conversations</h1><p>${status}</p>
+${rows ? `<table><tr><th>#</th><th>Type</th><th>Test</th><th>Expected</th><th>Actual (last reply)</th><th>Status</th></tr>${rows}</table>` : ''}
+</body></html>`;
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
@@ -86,6 +130,23 @@ const server = http.createServer(async (req, res) => {
       businessName: KB.businessName, agentName: KB.agentName, greeting: KB.greeting,
       speechLang: process.env.SPEECH_LANG || 'en-US', provider: pickProvider(),
     });
+  }
+
+  if (req.method === 'GET' && (url.pathname === '/admin/tests' || url.pathname === '/admin/tests.md')) {
+    const token = url.searchParams.get('token');
+    if (!tokenOk(token)) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('Not found'); }
+    if (url.pathname === '/admin/tests.md') {
+      if (!testRun.result) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('No finished run yet'); }
+      res.writeHead(200, { 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': 'attachment; filename="test-results.md"' });
+      return res.end(toMarkdown(testRun.result));
+    }
+    if (url.searchParams.get('start') === '1' && testRun.state !== 'running') {
+      startTestRun();
+      res.writeHead(303, { Location: `/admin/tests?token=${encodeURIComponent(token)}` });
+      return res.end();
+    }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' });
+    return res.end(testPage(token));
   }
 
   if (req.method === 'POST' && url.pathname === '/api/chat') {

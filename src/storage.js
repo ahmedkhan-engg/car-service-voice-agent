@@ -3,6 +3,7 @@
 // Otherwise they go to data/requests.jsonl on this server (fine for local testing).
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 
 const LOCAL_FILE = process.env.LOCAL_DATA_FILE || path.join(__dirname, '..', 'data', 'requests.jsonl');
 
@@ -41,10 +42,15 @@ function appendLocal(record) {
 }
 
 // Returns { ok: true, ref, where } or { ok: false, error }. Never throws.
-async function saveRecord(type, fields) {
+async function saveRecord(type, fields, { testMode = false } = {}) {
   const ref = makeRef(type === 'booking' ? 'AP' : 'ES');
   const record = { type, ref, created_at: new Date().toISOString(), status: type === 'booking' ? 'New request' : 'Needs human follow-up', ...fields };
   try {
+    if (testMode) {
+      // Test conversations never touch the real Google Sheet.
+      fs.appendFileSync(path.join(os.tmpdir(), 'autopro-test-runs.jsonl'), JSON.stringify(record) + '\n');
+      return { ok: true, ref, where: 'test' };
+    }
     if (process.env.SHEETS_WEBHOOK_URL) {
       await postToSheets(record);
       console.log(`[storage] ${type} ${ref} saved to Google Sheets (phone ${maskPhone(fields.phone)})`);

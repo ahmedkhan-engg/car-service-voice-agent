@@ -45,7 +45,7 @@ function transcriptSummary(messages, n = 6) {
   return messages.slice(-n).map((m) => `${m.role === 'user' ? 'Customer' : 'Agent'}: ${m.content}`).join(' | ').slice(0, 900);
 }
 
-async function handleTurn({ sessionId, messages, timeZone }) {
+async function handleTurn({ sessionId, messages, timeZone, testMode = false }) {
   const session = getSession(sessionId);
   const systemPrompt = buildSystemPrompt({ booking: session.booking, timeZone });
 
@@ -96,7 +96,7 @@ async function handleTurn({ sessionId, messages, timeZone }) {
         name: b.name, phone: phoneDigits, service: b.service,
         preferred_day: b.preferred_day, preferred_time: b.preferred_time,
         notes: transcriptSummary(messages, 4),
-      });
+      }, { testMode });
       if (result.ok) {
         session.bookingRef = result.ref;
         reply = `Thank you, ${b.name}. Your appointment request is recorded with reference ${spell(result.ref)}, and a service advisor will call you within 2 working hours to confirm the slot. Is there anything else I can help with?`;
@@ -114,7 +114,7 @@ async function handleTurn({ sessionId, messages, timeZone }) {
       const result = await saveRecord('escalation', {
         name: b.name || '', phone: digitsOnly(b.phone), reason: escalationReason,
         summary: escalationSummary, notes: transcriptSummary(messages),
-      });
+      }, { testMode });
       if (result.ok) {
         session.escalationRef = result.ref;
         event = { type: 'escalated', ref: result.ref, reason: escalationReason, where: result.where };
@@ -134,7 +134,7 @@ async function handleTurn({ sessionId, messages, timeZone }) {
     await saveRecord('escalation', {
       name: session.booking.name || '', phone: digitsOnly(session.booking.phone), reason: 'callback_details',
       summary: `Callback details for ${session.escalationRef}`, notes: '',
-    });
+    }, { testMode });
   }
 
   return { reply, action, event, provider: decision.provider, intent: decision.intent };

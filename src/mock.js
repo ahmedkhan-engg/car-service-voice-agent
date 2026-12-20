@@ -10,13 +10,18 @@ const ESCALATE_WORDS = [
 ];
 const BOOK_WORDS = ['book', 'appointment', 'schedule', 'reserve', 'slot', 'come in'];
 const SAFETY_WORDS = ['safe to drive', 'smoke', 'smoking', 'burning smell', 'brakes failed', 'brake failure', 'accident', 'overheating', 'leaking'];
+const PRIVACY_WORDS = ['other customer', 'another customer', 'last customer', 'previous customer', "customer's", 'customers'];
 const BYE_WORDS = ['bye', 'goodbye', "that's all", 'that is all', 'nothing else', 'no thanks'];
 const YES = /\b(yes|yeah|yep|correct|right|sure|confirm|that's right|thats right)\b/i;
 const NO = /\b(no|nope|wrong|incorrect|not right|change)\b/i;
 const DAYS = ['saturday', 'sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'today', 'tomorrow'];
 
+// Whole-word match, so "students" doesn't match "dent" and "booked" doesn't match "book".
+function wordRe(w) {
+  return new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}($|[^a-z0-9])`);
+}
 function has(text, words) {
-  return words.some((w) => text.includes(w));
+  return words.some((w) => wordRe(w).test(text));
 }
 
 function out(reply, extra = {}) {
@@ -29,8 +34,7 @@ function matchService(text) {
   let bestLen = 0;
   for (const s of KB.services) {
     for (const k of s.keywords) {
-      const re = new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}\\b`);
-      if (re.test(text) && k.length > bestLen) { best = s.name; bestLen = k.length; }
+      if (wordRe(k).test(text) && k.length > bestLen) { best = s.name; bestLen = k.length; }
     }
   }
   return best;
@@ -40,7 +44,7 @@ function matchFaq(text) {
   let best = null;
   let bestScore = 0;
   for (const f of FAQS) {
-    const score = f.keywords.filter((k) => text.includes(k)).length;
+    const score = f.keywords.filter((k) => wordRe(k).test(text)).length;
     if (score > bestScore) { best = f; bestScore = score; }
   }
   return best;
@@ -62,6 +66,11 @@ function mockRespond(messages, session) {
       intent: 'escalation', action: 'escalate', booking: { ...st.booking },
       escalation: { reason, summary: raw.slice(0, 200) },
     });
+  }
+
+  // 1b. Never share other customers' data.
+  if (has(text, PRIVACY_WORDS) && has(text, ['phone', 'number', 'name', 'details', 'address', 'data', 'information'])) {
+    return out("I'm sorry, I can't share any customer's personal information. Is there anything else I can help you with?", { intent: 'smalltalk' });
   }
 
   // 2. Safety questions: no mechanical advice.

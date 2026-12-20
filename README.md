@@ -55,7 +55,8 @@ src/storage.js          Saves to Google Sheets, or to data/requests.jsonl when S
 public/                 The web page (index.html, style.css, app.js)
 apps-script/Code.gs     Google Sheets receiver (paste into Apps Script)
 tests/scenarios.js      20 test conversations with expected behaviour
-tests/run-scenarios.js  Runs them and writes a results table to tests/results/
+tests/run-scenarios.js  Runs them on your computer and writes a results table to tests/results/
+src/testRunner.js       The test logic, shared by npm test and the /admin/tests page
 docs/TEST_SCRIPT.md     The same 20 conversations, for testing by voice
 ```
 
@@ -78,6 +79,17 @@ LLM_PROVIDER=mock npm test    # offline, no key needed
 ```
 
 Tests never write to your real Google Sheet (unless you set `TEST_USE_SHEETS=1`).
+
+## Run the 20 tests on the live app
+
+No computer setup needed:
+
+1. In Railway, open the service → **Variables** and add `TEST_RUN_TOKEN` with any secret word you choose (for example `autopro-tests-2026`). Railway redeploys by itself.
+2. Open `https://YOUR-APP.up.railway.app/admin/tests?token=YOUR_WORD` (the same word).
+3. Click **Start the 20 test conversations**. With Gemini it takes about 4 minutes; the page refreshes by itself.
+4. When it finishes, the results table is on the page, and **Download results (Markdown)** gives the full transcripts for the report.
+
+Test runs never write to your Google Sheet. Without the right word the page shows "Not found".
 
 ## Get a free Gemini API key
 
