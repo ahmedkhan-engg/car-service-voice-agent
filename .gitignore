@@ -6,3 +6,4 @@ data/*.jsonl
 tests/results/
 .DS_Store
 npm-debug.log*
+video/build/
