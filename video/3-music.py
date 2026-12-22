@@ -2,7 +2,7 @@
 import json, os
 import numpy as np, soundfile as sf
 from scipy.signal import butter, sosfilt, resample_poly
-B = os.environ.get('BUILD', 'build'); SR = 48000; T = json.load(open(f'{B}/timeline.json')); S = T['scenes']; L = {l['id']: l for l in T['lines']}
+B = os.environ.get('BUILD', 'build'); SR = 48000; T = json.load(open(f'{B}/timeline.json')); S = T['scenes']; L = {**{l['id']: l for l in T['lines']}, **T.get('skipped', {})}; RINGS = T.get('rings', [.5, 5.15, 10.3])
 N = int(T['total'] * SR); rng = np.random.default_rng(7); mus = np.zeros((N, 2)); fx = np.zeros((N, 2)); vo = np.zeros(N)
 def put(bus, t, x, g=1, pan=0):
     i = int(t * SR); x = x[:max(0, N - i)]
@@ -43,12 +43,14 @@ def groove(a, z, lvl):  # lvl 1 = bass + keys + hats, 2 = everything
 # cold open: drone, clock ticks, a phone nobody answers
 put(mus, 0, pad([38, 45, 50, 53], S['pick']), .16)
 for i in range(int(S['pick'] / .5)): put(fx, i*.5, filt(blip(96 if i % 2 else 91), 1500, 'high'), .035)
-for r in (.5, 5.15, 10.3): put(fx, r, ring()[: int((S['pick'] - r) * SR)] if r > 10 else ring(), .16, .4)
+for r in RINGS: put(fx, r, ring()[: int((S['pick'] - r) * SR)], .16, .4)
 put(fx, L['n2']['end'] - 1.3, whoosh(1.8), .22, .5)
 # Sara answers, everything wakes up
 put(fx, S['pick'], thud(80), .5); put(fx, S['pick'] - .1, whoosh(), .3)
-groove(S['pick'], S['book'], 2); groove(S['book'], S['road'], 1); groove(S['road'], S['angry'] - .3, 2)
-for k in ('book', 'road', 'tests'): put(fx, S[k] - .35, whoosh(), .28)
+groove(S['pick'], S['book'], 2); groove(S['book'], S.get('road', S['angry'] - .3), 1)
+if 'road' in S: groove(S['road'], S['angry'] - .3, 2)
+for k in ('book', 'road', 'tests'):
+    if k in S: put(fx, S[k] - .35, whoosh(), .28)
 for id, n in (('u1', 3), ('u2', 1), ('u3', 1)):
     for i in range(n): put(fx, L[id]['end'] + .1 + i*.16, blip(76 + i*3), .13)
 put(fx, L['s4']['start'] - .05, thud(70), .8)
