@@ -53,6 +53,7 @@ async function runScenarios({ delayMs, timeZone = 'Asia/Riyadh', onProgress } = 
       problems.push(...check(turn.expect, res.reply, res.event));
       if (delay) await sleep(delay);
     }
+    if (events.includes('error')) problems.push('the AI call failed and the agent gave its technical-problem reply');
     if (sc.expectEventAnyTurn && !events.includes(sc.expectEventAnyTurn)) problems.push(`expected event ${sc.expectEventAnyTurn} during the call, got ${events.join(', ') || 'none'}`);
     const r = { id: sc.id, category: sc.category, title: sc.title, expected: sc.expected, transcript, lastReply: messages[messages.length - 1].content, ok: problems.length === 0, problems };
     results.push(r);

@@ -201,15 +201,27 @@ async function getAgentDecision({ systemPrompt, messages, session }) {
     : provider === 'gemini' ? ['gemini', 'claude'] : ['claude'];
   const deadline = Date.now() + MAX_TOTAL_MS;
   let lastErr;
+  let lastPlainText = '';
   for (const p of order) {
     if (p === 'claude' && !process.env.ANTHROPIC_API_KEY) continue;
     // Up to 3 tries per provider: busy or rate-limited APIs and garbled replies usually work a moment later.
+    let prompt = systemPrompt;
     for (let attempt = 1; attempt <= 3; attempt++) {
+      let text = '';
       try {
-        const text = p === 'openrouter' ? await callOpenRouter(systemPrompt, messages)
-          : p === 'gemini' ? await callGemini(systemPrompt, messages)
-          : await callClaude(systemPrompt, messages);
-        const decision = { ...parseModelJson(text), provider: p };
+        text = p === 'openrouter' ? await callOpenRouter(prompt, messages)
+          : p === 'gemini' ? await callGemini(prompt, messages)
+          : await callClaude(prompt, messages);
+        let parsed;
+        try {
+          parsed = parseModelJson(text);
+        } catch (parseErr) {
+          lastPlainText = text;
+          // Remind the model of the format on the next try.
+          prompt = systemPrompt + '\n\nIMPORTANT: your previous answer was not valid JSON. Answer with ONLY the JSON object described in OUTPUT FORMAT, nothing else.';
+          throw parseErr;
+        }
+        const decision = { ...parsed, provider: p };
         llmStatus.lastOkAt = new Date().toISOString();
         return decision;
       } catch (err) {
@@ -227,7 +239,23 @@ async function getAgentDecision({ systemPrompt, messages, session }) {
       }
     }
   }
+  // Last resort: the model answered in plain words instead of JSON. Use its words as the spoken
+  // reply, but take no action, so nothing is saved or escalated on a reply we couldn't read.
+  const plain = plainTextReply(lastPlainText);
+  if (plain) {
+    llmStatus.lastOkAt = new Date().toISOString();
+    return { reply: plain, intent: 'unclear', understood: true, action: 'none', booking: {}, escalation: null, provider: order[0], plainTextFallback: true };
+  }
   throw lastErr || new Error('No AI provider available');
+}
+
+// Clean a plain-text model answer into at most two short spoken sentences.
+function plainTextReply(text) {
+  if (!text || /[{}]/.test(text)) return '';
+  const clean = text.replace(/[*_#`>]/g, '').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  const sentences = clean.match(/[^.!?]+[.!?]+/g) || [clean];
+  return sentences.slice(0, 2).map((x) => x.trim()).join(' ').slice(0, 300);
 }
 
 function getLlmStatus() {
