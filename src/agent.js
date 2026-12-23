@@ -77,6 +77,12 @@ async function handleTurn({ sessionId, messages, timeZone, testMode = false }) {
     session.misunderstandings = 0;
   }
 
+  // Safety net: if the model is handling an escalation and now has a phone number, make sure the
+  // request is really logged for the team, even if the model forgot to set action "escalate".
+  if (action === 'none' && decision.intent === 'escalation' && !session.escalationRef && digitsOnly(session.booking.phone).length >= 7) {
+    action = 'escalate';
+  }
+
   if (action === 'save_booking') {
     const b = session.booking;
     const missing = REQUIRED.filter((f) => !b[f]);

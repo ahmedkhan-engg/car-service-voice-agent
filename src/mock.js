@@ -57,9 +57,23 @@ function mockRespond(messages, session) {
   const text = raw.toLowerCase();
   const words = text.split(/\s+/).filter(Boolean);
 
+  // 0. After an escalation, take the caller's name and phone for the team's call back.
+  if (st.escalated && !st.stage) {
+    const digits = raw.replace(/[^\d]/g, '');
+    if (digits.length >= 7) {
+      st.escalated = false;
+      return out('Thank you, our team will call you back on that number.', { intent: 'escalation', booking: { ...st.booking, phone: digits } });
+    }
+    if (words.length <= 4 && !has(text, ESCALATE_WORDS)) {
+      st.booking.name = raw.replace(/^(my name is|i am|i'm|this is)\s+/i, '').replace(/[.!]/g, '').trim();
+      return out('Thank you. What is the best phone number to reach you?', { intent: 'escalation', booking: { ...st.booking } });
+    }
+  }
+
   // 1. Escalation always wins.
   if (has(text, ESCALATE_WORDS)) {
     st.stage = null;
+    st.escalated = true;
     const reason = has(text, ['paid', 'refund', 'charged', 'invoice', 'bill']) ? 'payment_dispute'
       : has(text, ['manager', 'human', 'real person', 'supervisor']) ? 'human_requested' : 'complaint';
     return out("I'm sorry about that. I'll pass this to a team member who will follow up with you.", {

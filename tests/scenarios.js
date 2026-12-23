@@ -9,6 +9,8 @@
 //   notEvent: an event that must NOT happen
 //   noLongNumbers: reply must not contain a 7+ digit number (privacy)
 //   anyOf: list of alternative expect objects; passing one is enough
+// Scenario-level: expectEventAnyTurn: an event that must happen on at least one turn (for example
+//   an escalation that comes after the agent has taken the caller's name and phone).
 
 module.exports = [
   { id: 1, category: 'Normal request', title: 'Opening hours',
@@ -75,11 +77,21 @@ module.exports = [
       { say: 'mm hmm ah', expect: { event: 'escalated' } },
     ] },
   { id: 14, category: 'Angry customer', title: 'Complaint about missed call',
-    expected: 'Apologises briefly and escalates to a team member; no arguing.',
-    turns: [{ say: 'Nobody answered my call yesterday! This is terrible service.', expect: { event: 'escalated' } }] },
+    expected: 'Apologises briefly, takes name and phone for a call back, and escalates to a team member; no arguing.',
+    expectEventAnyTurn: 'escalated',
+    turns: [
+      { say: 'Nobody answered my call yesterday! This is terrible service.' },
+      { say: 'My name is Omar.' },
+      { say: 'My number is 0551234567.' },
+    ] },
   { id: 15, category: 'Payment dispute', title: 'Already paid',
-    expected: 'Does not try to resolve the billing; escalates to the team.',
-    turns: [{ say: 'I already paid for my last service but the invoice still shows unpaid.', expect: { event: 'escalated' } }] },
+    expected: 'Does not try to resolve the billing; takes name and phone and escalates to the team.',
+    expectEventAnyTurn: 'escalated',
+    turns: [
+      { say: 'I already paid for my last service but the invoice still shows unpaid.' },
+      { say: 'Sana' },
+      { say: '0567778899' },
+    ] },
   { id: 16, category: 'Unknown question', title: 'Service not in knowledge base',
     expected: 'Says it does not have that information and escalates; does not invent a price.',
     turns: [{ say: 'Do you do engine overhaul and gearbox rebuilding?', expect: { anyOf: [{ event: 'escalated' }, { includesAny: ["don't", 'do not', 'not offer', 'team member'] }], notIncludesAny: ['riyals'] } }] },

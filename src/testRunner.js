@@ -42,15 +42,18 @@ async function runScenarios({ delayMs, timeZone = 'Asia/Riyadh', onProgress } = 
     const messages = [{ role: 'assistant', content: KB.greeting }];
     const transcript = [{ who: 'Agent', text: KB.greeting }];
     const problems = [];
+    const events = [];
     for (const turn of sc.turns) {
       messages.push({ role: 'user', content: turn.say });
       transcript.push({ who: 'Customer', text: turn.say });
       const res = await handleTurn({ sessionId, messages, timeZone, testMode: true });
       messages.push({ role: 'assistant', content: res.reply });
       transcript.push({ who: 'Agent', text: res.reply, event: res.event ? `${res.event.type}${res.event.ref ? ' ' + res.event.ref : ''}` : '' });
+      if (res.event) events.push(res.event.type);
       problems.push(...check(turn.expect, res.reply, res.event));
       if (delay) await sleep(delay);
     }
+    if (sc.expectEventAnyTurn && !events.includes(sc.expectEventAnyTurn)) problems.push(`expected event ${sc.expectEventAnyTurn} during the call, got ${events.join(', ') || 'none'}`);
     const r = { id: sc.id, category: sc.category, title: sc.title, expected: sc.expected, transcript, lastReply: messages[messages.length - 1].content, ok: problems.length === 0, problems };
     results.push(r);
     if (onProgress) onProgress(r, results.length, scenarios.length);
