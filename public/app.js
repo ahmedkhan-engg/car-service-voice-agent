@@ -64,23 +64,54 @@
   }
   if (canSpeak) speechSynthesis.onvoiceschanged = () => { voice = pickVoice(); };
 
+  // ---- Speaking, with barge-in: the caller can talk over Sara to interrupt her ----
+  let speaking = false;
+  let spokenWords = new Set();
+  let currentUtterance = null; // keep a reference so the browser doesn't drop it mid-sentence
+  let listening = false;
+
+  const wordsOf = (s) => (String(s).toLowerCase().match(/[a-z0-9']+/g) || []);
+
+  // The mic can pick up Sara's own voice from the speakers. Treat what it hears as an echo
+  // when nearly all of the words are words Sara is saying right now.
+  function isEcho(heard) {
+    const w = wordsOf(heard);
+    if (w.length < 2) return true; // too little to be sure it's the caller
+    const overlap = w.filter((x) => spokenWords.has(x)).length;
+    return overlap / w.length >= 0.7;
+  }
+
+  function interrupt() {
+    if (!speaking) return;
+    speaking = false;
+    if (canSpeak) speechSynthesis.cancel();
+    setMode('listening', 'Listening… go ahead');
+  }
+
   function speak(text) {
     return new Promise((resolve) => {
       if (!canSpeak || muted || !text) return resolve();
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
+      currentUtterance = u;
       u.lang = config.speechLang;
       if (voice) u.voice = voice;
       u.rate = 1.02;
-      u.onend = resolve;
-      u.onerror = resolve;
-      setMode('speaking', `${config.agentName} is speaking…`);
+      const done = () => { if (currentUtterance === u) { speaking = false; currentUtterance = null; } resolve(); };
+      u.onend = done;
+      u.onerror = done;
+      speaking = true;
+      spokenWords = new Set(wordsOf(text));
+      setMode('speaking', `${config.agentName} is speaking… just talk to interrupt`);
       speechSynthesis.speak(u);
+      // Keep the mic open while Sara talks, so the caller can cut in.
+      if (inCall && canListen && !busy) listen();
     });
   }
 
   function listen() {
     if (!canListen || !inCall || busy) return;
+    if (listening && recognition) return; // already listening; don't cut off the caller
     try { recognition && recognition.abort(); } catch {}
     const rec = new SR();
     recognition = rec;
@@ -90,15 +121,25 @@
     rec.maxAlternatives = 1;
     let finalText = '';
 
-    rec.onstart = () => { setMode('listening', 'Listening… speak now'); liveEl.textContent = ''; };
+    rec.onstart = () => {
+      listening = true;
+      if (!speaking) { setMode('listening', 'Listening… speak now'); liveEl.textContent = ''; }
+    };
     rec.onresult = (e) => {
+      let fin = '';
       let interim = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
+      for (let i = 0; i < e.results.length; i++) {
         const r = e.results[i];
-        if (r.isFinal) finalText += r[0].transcript;
+        if (r.isFinal) fin += r[0].transcript;
         else interim += r[0].transcript;
       }
-      liveEl.textContent = (finalText + ' ' + interim).trim();
+      const heard = (fin + ' ' + interim).trim();
+      if (speaking) {
+        if (isEcho(heard)) return; // Sara hearing herself: ignore
+        interrupt(); // the caller is talking: stop Sara
+      }
+      finalText = fin;
+      liveEl.textContent = heard;
     };
     rec.onerror = (e) => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
@@ -107,24 +148,29 @@
       }
     };
     rec.onend = async () => {
+      if (rec !== recognition) return; // an older recognizer
+      listening = false;
+      recognition = null;
       const text = finalText.trim();
-      if (rec !== recognition || !inCall || busy) return; // ignore old or stopped recognizers
+      if (!inCall || busy) return;
       if (text) {
         silentTries = 0;
         liveEl.textContent = '';
         await send(text);
-      } else {
-        silentTries += 1;
-        if (silentTries === 1) { await speak("Sorry, I didn't hear anything. Please go ahead."); listen(); }
-        else { setMode('', 'Tap “Talk” when you are ready to speak.'); }
+        return;
       }
+      if (speaking) { listen(); return; } // nothing from the caller yet: keep listening while Sara talks
+      silentTries += 1;
+      if (silentTries === 1) { await speak("Sorry, I didn't hear anything. Please go ahead."); listen(); }
+      else { setMode('', 'Tap “Talk” when you are ready to speak.'); }
     };
-    rec.start();
+    try { rec.start(); } catch { listening = false; recognition = null; }
   }
 
   function stopListening() {
     const rec = recognition;
     recognition = null;
+    listening = false;
     try { rec && rec.abort(); } catch {}
   }
 
@@ -187,7 +233,7 @@
   function endCall(byAgent) {
     inCall = false;
     stopListening();
-    if (canSpeak && !byAgent) speechSynthesis.cancel();
+    if (canSpeak && !byAgent) { speaking = false; speechSynthesis.cancel(); }
     callBtn.textContent = 'Start call';
     callBtn.classList.remove('end');
     micBtn.disabled = true;
@@ -197,7 +243,7 @@
 
   callBtn.addEventListener('click', () => (inCall ? endCall(false) : startCall()));
   micBtn.addEventListener('click', () => {
-    if (canSpeak) speechSynthesis.cancel(); // let the caller interrupt the agent
+    interrupt(); // stop Sara straight away
     silentTries = 0;
     listen();
   });
@@ -211,6 +257,7 @@
     const text = typeInput.value.trim();
     if (!text || busy) return;
     typeInput.value = '';
+    interrupt();
     stopListening();
     if (!messages.length) {
       sessionId = newSessionId();
@@ -226,7 +273,7 @@
       config = { ...config, ...c };
       $('bizName').textContent = c.businessName;
       document.title = `${c.businessName} · AI Voice Agent`;
-      const names = { gemini: 'Gemini', claude: 'Claude', mock: 'offline demo mode' };
+      const names = { openrouter: 'OpenRouter', gemini: 'Gemini', claude: 'Claude', mock: 'offline demo mode' };
       $('providerPill').textContent = 'AI: ' + (names[c.provider] || c.provider);
       voice = pickVoice();
     })

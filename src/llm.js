@@ -1,13 +1,63 @@
-// Talks to the AI model. Supports Gemini (default), Claude (fallback) and an offline mock.
+// Talks to the AI model. Supports OpenRouter, Gemini, Claude (fallback) and an offline mock.
 const { mockRespond } = require('./mock');
 
-const TIMEOUT_MS = 20000;
+const TIMEOUT_MS = 15000;
+const MAX_TOTAL_MS = 30000; // give up on a turn after this, so the caller isn't left waiting
+const RETRY_STATUSES = [429, 500, 502, 503, 504];
+
+// Last success and last failure, shown (without any key) on /api/health to help find problems.
+const llmStatus = { lastOkAt: null, lastError: null };
+
+class LlmError extends Error {
+  constructor(provider, status, code, message, retryAfterMs) {
+    super(`${provider} error ${status}${code ? ' ' + code : ''}: ${message}`);
+    this.provider = provider;
+    this.status = status;
+    this.code = code;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+// Turn an API error response into an LlmError with the status, error code and any retry delay.
+async function toLlmError(provider, res) {
+  const raw = await res.text();
+  let code = '';
+  let message = raw.slice(0, 200);
+  let retryAfterMs = null;
+  try {
+    const j = JSON.parse(raw);
+    const e = j.error || j;
+    code = e.status || e.code || e.type || '';
+    message = String(e.message || message).slice(0, 200);
+    const retry = (e.details || []).find((d) => d.retryDelay);
+    if (retry) retryAfterMs = Math.round(parseFloat(retry.retryDelay) * 1000);
+  } catch { /* not JSON */ }
+  const ra = res.headers.get('retry-after');
+  if (!retryAfterMs && ra && !isNaN(Number(ra))) retryAfterMs = Number(ra) * 1000;
+  return new LlmError(provider, res.status, String(code), message, retryAfterMs);
+}
+
+// Gemini wants the conversation to start with the user and to alternate turns.
+// Our conversation starts with the agent's greeting, so add a short opening user turn and merge repeats.
+function toGeminiContents(messages) {
+  const out = [];
+  for (const m of messages) {
+    const role = m.role === 'assistant' ? 'model' : 'user';
+    if (!out.length && role === 'model') out.push({ role: 'user', parts: [{ text: '(The customer has just called.)' }] });
+    const last = out[out.length - 1];
+    if (last && last.role === role) last.parts[0].text += '\n' + m.content;
+    else out.push({ role, parts: [{ text: m.content }] });
+  }
+  return out;
+}
 
 function pickProvider() {
   const wanted = (process.env.LLM_PROVIDER || 'auto').toLowerCase();
   if (wanted === 'mock') return 'mock';
+  if (wanted === 'openrouter') return 'openrouter';
   if (wanted === 'gemini') return 'gemini';
   if (wanted === 'claude') return 'claude';
+  if (process.env.OPENROUTER_API_KEY) return 'openrouter';
   if (process.env.GEMINI_API_KEY) return 'gemini';
   if (process.env.ANTHROPIC_API_KEY) return 'claude';
   return 'mock';
@@ -30,10 +80,7 @@ async function callGemini(systemPrompt, messages) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const body = {
     systemInstruction: { parts: [{ text: systemPrompt }] },
-    contents: messages.map((m) => ({
-      role: m.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: m.content }],
-    })),
+    contents: toGeminiContents(messages),
     generationConfig: {
       temperature: 0.3,
       maxOutputTokens: 1024,
@@ -47,10 +94,50 @@ async function callGemini(systemPrompt, messages) {
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Gemini error ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw await toLlmError('gemini', res);
   const data = await res.json();
-  const text = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+  const cand = data?.candidates?.[0];
+  const text = cand?.content?.parts?.map((p) => p.text || '').join('') || '';
+  if (!text) throw new LlmError('gemini', 200, cand?.finishReason || data?.promptFeedback?.blockReason || 'EMPTY', 'Model returned no text', null);
   return text;
+}
+
+// OpenRouter: one key for many models, OpenAI-style API. Default model is Gemini 2.5 Flash.
+async function callOpenRouter(systemPrompt, messages) {
+  const key = process.env.OPENROUTER_API_KEY;
+  if (!key) throw new Error('OPENROUTER_API_KEY is not set');
+  const model = process.env.OPENROUTER_MODEL || 'google/gemini-2.5-flash';
+  const body = {
+    model,
+    temperature: 0.3,
+    max_tokens: 1024,
+    response_format: { type: 'json_object' },
+    messages: [
+      { role: 'system', content: systemPrompt },
+      ...messages.map((m) => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content })),
+    ],
+  };
+  // Thinking adds delay; a voice call needs fast replies.
+  if (/gemini-2\.5-flash/.test(model)) body.reasoning = { enabled: false };
+  const send = (b) => fetchWithTimeout('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${key}`,
+      'X-Title': 'AutoPro Voice Agent',
+    },
+    body: JSON.stringify(b),
+  });
+  let res = await send(body);
+  if (res.status === 400 && (body.reasoning || body.response_format)) {
+    // Some models reject these options; try once more without them.
+    delete body.reasoning;
+    delete body.response_format;
+    res = await send(body);
+  }
+  if (!res.ok) throw await toLlmError('openrouter', res);
+  const data = await res.json();
+  return data?.choices?.[0]?.message?.content || '';
 }
 
 async function callClaude(systemPrompt, messages) {
@@ -75,7 +162,7 @@ async function callClaude(systemPrompt, messages) {
       messages: msgs.map((m) => ({ role: m.role, content: m.content })),
     }),
   });
-  if (!res.ok) throw new Error(`Claude error ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  if (!res.ok) throw await toLlmError('claude', res);
   const data = await res.json();
   return (data.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
@@ -110,19 +197,41 @@ async function getAgentDecision({ systemPrompt, messages, session }) {
   const provider = pickProvider();
   if (provider === 'mock') return { ...mockRespond(messages, session), provider: 'mock' };
 
-  const order = provider === 'gemini' ? ['gemini', 'claude'] : ['claude'];
+  const order = provider === 'openrouter' ? ['openrouter', 'claude']
+    : provider === 'gemini' ? ['gemini', 'claude'] : ['claude'];
+  const deadline = Date.now() + MAX_TOTAL_MS;
   let lastErr;
   for (const p of order) {
     if (p === 'claude' && !process.env.ANTHROPIC_API_KEY) continue;
-    try {
-      const text = p === 'gemini' ? await callGemini(systemPrompt, messages) : await callClaude(systemPrompt, messages);
-      return { ...parseModelJson(text), provider: p };
-    } catch (err) {
-      lastErr = err;
-      console.error(`[llm] ${p} failed: ${err.message}`);
+    // Up to 3 tries per provider: busy or rate-limited APIs and garbled replies usually work a moment later.
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const text = p === 'openrouter' ? await callOpenRouter(systemPrompt, messages)
+          : p === 'gemini' ? await callGemini(systemPrompt, messages)
+          : await callClaude(systemPrompt, messages);
+        const decision = { ...parseModelJson(text), provider: p };
+        llmStatus.lastOkAt = new Date().toISOString();
+        return decision;
+      } catch (err) {
+        lastErr = err;
+        console.error(`[llm] ${p} attempt ${attempt} failed: ${err.message}`);
+        llmStatus.lastError = {
+          provider: p, at: new Date().toISOString(), attempt,
+          status: err.status || (err.name === 'AbortError' ? 'timeout' : 'error'),
+          code: err.code || err.name || '', message: String(err.message).slice(0, 160),
+        };
+        const retryable = err.name === 'AbortError' || err instanceof SyntaxError || /JSON|Empty|EMPTY|MAX_TOKENS/.test(String(err.message)) || RETRY_STATUSES.includes(err.status);
+        const wait = Math.min(err.retryAfterMs || 1200 * attempt, 8000);
+        if (!retryable || attempt === 3 || Date.now() + wait + 3000 > deadline) break;
+        await new Promise((r) => setTimeout(r, wait));
+      }
     }
   }
   throw lastErr || new Error('No AI provider available');
 }
 
-module.exports = { getAgentDecision, pickProvider, parseModelJson };
+function getLlmStatus() {
+  return { ...llmStatus };
+}
+
+module.exports = { getAgentDecision, pickProvider, parseModelJson, getLlmStatus, toGeminiContents };

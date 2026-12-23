@@ -7,7 +7,7 @@ const path = require('path');
 try { process.loadEnvFile(path.join(__dirname, '.env')); } catch { /* no .env file: use real env vars (Railway) */ }
 
 const { handleTurn } = require('./src/agent');
-const { pickProvider } = require('./src/llm');
+const { pickProvider, getLlmStatus } = require('./src/llm');
 const { storageMode } = require('./src/storage');
 const { KB } = require('./src/knowledgeBase');
 const { runScenarios, toMarkdown } = require('./src/testRunner');
@@ -122,7 +122,7 @@ const server = http.createServer(async (req, res) => {
   const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
   if (req.method === 'GET' && url.pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, provider: pickProvider(), storage: storageMode() });
+    return sendJson(res, 200, { ok: true, provider: pickProvider(), storage: storageMode(), ai: getLlmStatus() });
   }
 
   if (req.method === 'GET' && url.pathname === '/api/config') {

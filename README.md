@@ -11,7 +11,7 @@ You talk to it in the browser. It answers questions about timings, prices and se
 | Feature | How |
 |---|---|
 | Custom greeting | "Hello, thank you for calling AutoPro Service Center. I am Sara…" |
-| Voice in and out | Browser speech recognition (Web Speech API) and text-to-speech (speechSynthesis). Works best in Chrome or Edge. A text box is always available too. |
+| Voice in and out | Browser speech recognition (Web Speech API) and text-to-speech (speechSynthesis). The caller can talk over the agent to interrupt it, or press Talk. Works best in Chrome or Edge. A text box is always available too. |
 | Knowledge base | `src/knowledgeBase.js`: address, hours, 8 services with prices, what is not offered, brands, payment, warranty, pickup, 15 FAQs |
 | AI model | Google Gemini Flash (free tier). Claude is an optional fallback. Without any key it runs in an offline demo mode. |
 | Information collection | Name, phone, service, preferred day and time, asked one at a time, then read back: "Is that correct?" |
@@ -116,14 +116,14 @@ If Google has renamed the free Flash model, change `GEMINI_MODEL` to the current
 1. Push this folder to your GitHub repository.
 2. In Railway: **New Project → Deploy from GitHub repo**, and pick the repository.
 3. Open the service → **Variables**, and add:
-   - `GEMINI_API_KEY` = your key
+   - `OPENROUTER_API_KEY` = your OpenRouter key, and `OPENROUTER_MODEL` = `google/gemini-2.5-flash` (or `GEMINI_API_KEY` for a direct Google key)
    - `SHEETS_WEBHOOK_URL` and `SHEETS_WEBHOOK_SECRET` (from the Google Sheets steps)
    - Optional: `SPEECH_LANG` (default `en-US`), `TIMEZONE` (default `Asia/Riyadh`)
 4. Railway detects Node and runs `npm start` by itself. You don't need to set a port.
 5. Open **Settings → Networking → Generate Domain**. That `https://…up.railway.app` link is your live demo URL for the report.
-6. Open the link in Chrome, press **Start call** and allow the microphone. The badge at the top should say "AI: Gemini".
+6. Open the link in Chrome, press **Start call** and allow the microphone. The badge at the top should say "AI: OpenRouter" (or "AI: Gemini").
 
-Check that it is running: open `/api/health` on your domain. It shows which AI and which storage are active (no secrets).
+Check that it is running: open `/api/health` on your domain. It shows which AI and which storage are active, and the last AI error if there was one (no secrets). If the agent says it has a technical problem, that error tells you why, for example a quota limit on the free Gemini key.
 
 ## Safety rules
 
