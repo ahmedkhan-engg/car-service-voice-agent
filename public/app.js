@@ -68,42 +68,79 @@
   let speaking = false;
   let spokenWords = new Set();
   let currentUtterance = null; // keep a reference so the browser doesn't drop it mid-sentence
+  let finishSpeaking = null;   // resolves the current speak() promise
+  let watchdog = null;
   let listening = false;
 
   const wordsOf = (s) => (String(s).toLowerCase().match(/[a-z0-9']+/g) || []);
 
-  // The mic can pick up Sara's own voice from the speakers. Treat what it hears as an echo
-  // when nearly all of the words are words Sara is saying right now.
+  // The mic can pick up Sara's own voice from the speakers. What it hears counts as the caller
+  // only when it has words that Sara is not saying: two or more, or one in a short answer like a name.
   function isEcho(heard) {
     const w = wordsOf(heard);
-    if (w.length < 2) return true; // too little to be sure it's the caller
-    const overlap = w.filter((x) => spokenWords.has(x)).length;
-    return overlap / w.length >= 0.7;
+    if (!w.length) return true;
+    const fresh = w.filter((x) => !spokenWords.has(x)).length;
+    if (fresh >= 2) return false;
+    if (fresh === 1 && w.length <= 3) return false;
+    return true;
+  }
+
+  // Stop the voice for real: some browsers need pause() too, or keep talking after cancel().
+  function stopVoice() {
+    if (!canSpeak) return;
+    try { speechSynthesis.pause(); } catch {}
+    speechSynthesis.cancel();
+    let tries = 0;
+    const again = setInterval(() => {
+      tries += 1;
+      if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+      if (tries >= 8) clearInterval(again);
+    }, 150);
+  }
+
+  function endSpeaking() {
+    speaking = false;
+    currentUtterance = null;
+    if (watchdog) { clearInterval(watchdog); watchdog = null; }
+    const f = finishSpeaking;
+    finishSpeaking = null;
+    if (inCall && recognition) setMode('listening', 'Listening… speak now');
+    if (f) f();
   }
 
   function interrupt() {
     if (!speaking) return;
-    speaking = false;
-    if (canSpeak) speechSynthesis.cancel();
+    stopVoice();
+    endSpeaking();
     setMode('listening', 'Listening… go ahead');
   }
 
   function speak(text) {
     return new Promise((resolve) => {
       if (!canSpeak || muted || !text) return resolve();
+      if (speaking) endSpeaking();
       speechSynthesis.cancel();
+      try { speechSynthesis.resume(); } catch {} // a paused voice would block the next sentence
       const u = new SpeechSynthesisUtterance(text);
       currentUtterance = u;
+      finishSpeaking = resolve;
       u.lang = config.speechLang;
       if (voice) u.voice = voice;
       u.rate = 1.02;
-      const done = () => { if (currentUtterance === u) { speaking = false; currentUtterance = null; } resolve(); };
+      const done = () => { if (currentUtterance === u) endSpeaking(); };
       u.onend = done;
       u.onerror = done;
       speaking = true;
       spokenWords = new Set(wordsOf(text));
       setMode('speaking', `${config.agentName} is speaking… just talk to interrupt`);
       speechSynthesis.speak(u);
+      // If the browser never reports the end of speech, don't stay stuck in "speaking".
+      let quiet = 0;
+      watchdog = setInterval(() => {
+        if (currentUtterance !== u) return;
+        quiet = speechSynthesis.speaking || speechSynthesis.pending ? 0 : quiet + 1;
+        if (quiet >= 3) done();
+      }, 400);
       // Keep the mic open while Sara talks, so the caller can cut in.
       if (inCall && canListen && !busy) listen();
     });
@@ -111,8 +148,7 @@
 
   function listen() {
     if (!canListen || !inCall || busy) return;
-    if (listening && recognition) return; // already listening; don't cut off the caller
-    try { recognition && recognition.abort(); } catch {}
+    if (recognition) return; // already listening (or starting); don't cut off the caller
     const rec = new SR();
     recognition = rec;
     rec.lang = config.speechLang;
@@ -120,6 +156,8 @@
     rec.continuous = false;
     rec.maxAlternatives = 1;
     let finalText = '';
+    let overlapped = speaking; // this session heard Sara's voice, so filter out her echo
+    let heardEcho = false;
 
     rec.onstart = () => {
       listening = true;
@@ -134,10 +172,9 @@
         else interim += r[0].transcript;
       }
       const heard = (fin + ' ' + interim).trim();
-      if (speaking) {
-        if (isEcho(heard)) return; // Sara hearing herself: ignore
-        interrupt(); // the caller is talking: stop Sara
-      }
+      if (speaking) overlapped = true;
+      if (overlapped && isEcho(heard)) { heardEcho = true; return; } // Sara hearing herself: ignore
+      if (speaking) interrupt(); // the caller is talking: stop Sara
       finalText = fin;
       liveEl.textContent = heard;
     };
@@ -159,7 +196,8 @@
         await send(text);
         return;
       }
-      if (speaking) { listen(); return; } // nothing from the caller yet: keep listening while Sara talks
+      // Only Sara's own echo, or she is still talking: listen again without counting it as silence.
+      if (speaking || heardEcho) { listen(); return; }
       silentTries += 1;
       if (silentTries === 1) { await speak("Sorry, I didn't hear anything. Please go ahead."); listen(); }
       else { setMode('', 'Tap “Talk” when you are ready to speak.'); }
@@ -193,6 +231,7 @@
       data = { reply: "Sorry, I couldn't reach the server. Please check your connection and try again.", event: { type: 'error' } };
     }
     busy = false;
+    silentTries = 0;
     messages.push({ role: 'assistant', content: data.reply });
     addMessage('agent', data.reply, tagFor(data.event));
     await speak(data.reply);
@@ -233,7 +272,7 @@
   function endCall(byAgent) {
     inCall = false;
     stopListening();
-    if (canSpeak && !byAgent) { speaking = false; speechSynthesis.cancel(); }
+    if (!byAgent) { stopVoice(); endSpeaking(); }
     callBtn.textContent = 'Start call';
     callBtn.classList.remove('end');
     micBtn.disabled = true;
@@ -245,6 +284,7 @@
   micBtn.addEventListener('click', () => {
     interrupt(); // stop Sara straight away
     silentTries = 0;
+    stopListening(); // start a fresh, clean listening session
     listen();
   });
   muteBtn.addEventListener('click', () => {
